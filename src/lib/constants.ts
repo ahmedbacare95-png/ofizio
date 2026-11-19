@@ -1,0 +1,9 @@
+﻿export const APP_NAME = "OFIZIO";
+export const APP_TAGLINE = "Tu trabajo habla por ti";
+export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+export const PROFESSIONAL_PRICE_EUR = 5;
+export const REFERRAL_DISCOUNT_PERCENT = 20;
+export const REFERRAL_POINTS = 10;
+export const POINT_VALUE_EUR = 0.05;
+export const MIN_PAYOUT_POINTS = 150;
+export const SUBSCRIPTION_GRACE_DAYS = 7;

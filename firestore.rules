@@ -1,0 +1,54 @@
+﻿rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) { return request.auth != null && request.auth.uid == uid; }
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId);
+      allow delete: if false;
+    }
+    match /public_profiles/{userId} {
+      allow read: if true;
+      allow create, update: if isOwner(userId);
+      allow delete: if false;
+    }
+    match /professions/{professionId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /projects/{projectId} {
+      allow read: if resource.data.status == 'published' || (request.auth != null && request.auth.uid == resource.data.ownerId);
+      allow create: if request.auth != null && request.auth.uid == request.resource.data.ownerId;
+      allow update, delete: if request.auth != null && request.auth.uid == resource.data.ownerId;
+    }
+    match /subscriptions/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+    match /referral_codes/{codeId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /referrals/{referralId} {
+      allow read: if request.auth != null && (request.auth.uid == resource.data.referrerId || request.auth.uid == resource.data.referredUserId);
+      allow write: if false;
+    }
+    match /reward_ledger/{ledgerId} {
+      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
+      allow write: if false;
+    }
+    match /payout_requests/{requestId} {
+      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
+      allow create: if request.auth != null && request.auth.uid == request.resource.data.userId;
+      allow update, delete: if false;
+    }
+    match /payment_events/{eventId} {
+      allow read, write: if false;
+    }
+    match /reports/{reportId} {
+      allow read: if false;
+      allow create: if request.auth != null;
+    }
+  }
+}
