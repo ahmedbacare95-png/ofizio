@@ -1,183 +1,213 @@
 ﻿"use client";
-import { useEffect, useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { PROFESSIONS_DATA } from "@/lib/professions";
+import { APP_NAME, PROFESSIONAL_PRICE_EUR } from "@/lib/constants";
+import PublicNavbar from "@/components/PublicNavbar";
+import { collection, query, where, getDocs, limit, doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/client";
-import { APP_NAME, APP_TAGLINE, PROFESSIONAL_PRICE_EUR } from "@/lib/constants";
+import { useAuth } from "@/contexts/AuthContext"; // ✅ استيراد حالة المستخدم
 
-const PROFESSIONS: Record<string, string> = {
-  albanil: "Albañil",
-  electricista: "Electricista",
-  fontanero: "Fontanero",
-  carpintero: "Carpintero",
-  pintor: "Pintor",
-  artesano: "Artesano",
-  fotografo: "Fotógrafo",
-  disenador: "Diseñador",
-  otro: "Otro",
-};
+export default function Home() {
+  const router = useRouter();
+  const { user } = useAuth(); // ✅ جلب المستخدم الحالي
+  const [searchTerm, setSearchTerm] = useState("");
+  const [featuredPros, setFeaturedPros] = useState<any[]>([]);
+  const [membershipStatus, setMembershipStatus] = useState<"free" | "professional">("free"); // ✅ حالة العضوية
 
-export default function HomePage() {
-  const [profiles, setProfiles] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  
-  // حالات البحث والتصفية
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedProfession, setSelectedProfession] = useState("");
-  const [selectedCity, setSelectedCity] = useState("");
-  const [availableCities, setAvailableCities] = useState<string[]>([]);
+  // كروت احتياطية
+  const fallbackPros = [
+    { id: "1", displayName: "José García", professionId: "carpintero", city: "Lleida", username: "jose-garcia" },
+    { id: "2", displayName: "María López", professionId: "pintor", city: "Barcelona", username: "maria-lopez" },
+    { id: "3", displayName: "David Martínez", professionId: "electricista", city: "Tarragona", username: "david-martinez" },
+    { id: "4", displayName: "Carlos Pérez", professionId: "barbero", city: "Madrid", username: "carlos-perez" },
+  ];
 
   useEffect(() => {
-    const fetchProfiles = async () => {
+    const fetchPros = async () => {
       try {
-        const q = query(collection(db, "public_profiles"), where("isDiscoverable", "==", true));
-        const querySnapshot = await getDocs(q);
-        
-        const profilesData = querySnapshot.docs.map(doc => doc.data());
-        setProfiles(profilesData);
-
-        // استخراج المدن الفريدة لاستخدامها في القائمة المنسدلة
-        const cities = Array.from(new Set(profilesData.map((p: any) => p.city).filter(Boolean)));
-        setAvailableCities(cities.sort());
-        
+        const q = query(
+          collection(db, "public_profiles"), 
+          where("membershipStatus", "==", "professional"),
+          where("isDiscoverable", "==", true),
+          limit(4)
+        );
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          setFeaturedPros(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        } else {
+          setFeaturedPros(fallbackPros);
+        }
       } catch (error) {
-        console.error("Error fetching profiles:", error);
-      } finally {
-        setLoading(false);
+        console.error("Error fetching featured pros:", error);
+        setFeaturedPros(fallbackPros);
       }
     };
-    fetchProfiles();
+    fetchPros();
   }, []);
 
-  // منطق التصفية
-  const filteredProfiles = profiles.filter((profile) => {
-    const matchesSearch = 
-      profile.displayName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      profile.city?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      profile.bio?.toLowerCase().includes(searchQuery.toLowerCase());
-    
-    const matchesProfession = selectedProfession ? profile.professionId === selectedProfession : true;
-    const matchesCity = selectedCity ? profile.city === selectedCity : true;
+  // ✅ جلب حالة المستخدم لإخفاء بانر الترقية
+  useEffect(() => {
+    const checkUserStatus = async () => {
+      if (user) {
+        const profileSnap = await getDoc(doc(db, "public_profiles", user.uid));
+        if (profileSnap.exists()) {
+          setMembershipStatus(profileSnap.data().membershipStatus || "free");
+        }
+      } else {
+        setMembershipStatus("free");
+      }
+    };
+    checkUserStatus();
+  }, [user]);
 
-    return matchesSearch && matchesProfession && matchesCity;
-  });
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (searchTerm.trim()) {
+      router.push(`/profesionales?q=${encodeURIComponent(searchTerm)}`);
+    } else {
+      router.push(`/profesionales`);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
-        <div className="mx-auto max-w-6xl px-4 py-4 flex items-center justify-between">
-          <div className="flex items-baseline gap-2">
-            <Link href="/" className="text-2xl font-bold text-brand-700">{APP_NAME}</Link>
-            <span className="hidden text-xs text-ink-500 sm:inline">{APP_TAGLINE}</span>
-          </div>
-          <nav className="flex items-center gap-3">
-            <Link href="/login" className="text-sm font-medium text-ink-700 hover:text-brand-600">Iniciar sesión</Link>
-            <Link href="/register" className="btn-primary">Crear cuenta</Link>
-          </nav>
-        </div>
-      </header>
+    <div className="min-h-screen bg-gray-50 font-sans">
+      <PublicNavbar />
 
       {/* Hero Section */}
-      <section className="bg-brand-900 text-white py-16">
-        <div className="mx-auto max-w-4xl px-4 text-center">
-          <h1 className="text-4xl font-bold tracking-tight sm:text-5xl mb-4">
-            Encuentra al profesional perfecto
+      <section className="relative bg-brand-900 overflow-hidden">
+        <div className="absolute inset-0">
+           <Image src={PROFESSIONS_DATA.carpintero.image} alt="Hero" fill className="object-cover opacity-20" priority />
+           <div className="absolute inset-0 bg-gradient-to-r from-brand-900 via-brand-900/90 to-transparent"></div>
+        </div>
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24 lg:py-32 flex flex-col items-start">
+          <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-white tracking-tight max-w-2xl leading-tight">
+            Encuentra y destaca <br />
+            <span className="text-accent-500">tu talento profesional</span>
           </h1>
-          <p className="text-lg text-brand-100 mb-8">
-            Explora los mejores artesanos, constructores y profesionales de España.
+          <p className="mt-6 text-lg md:text-xl text-gray-200 max-w-xl">
+            Descubre profesionales y artesanos en España, conoce sus trabajos y contacta fácilmente.
           </p>
           
-          {/* شريط البحث */}
-          <div className="mx-auto max-w-2xl flex flex-col sm:flex-row gap-2 bg-white p-2 rounded-xl shadow-lg">
-            <input
-              type="text"
-              placeholder="Buscar por nombre, ciudad o palabra clave..."
-              className="flex-1 px-4 py-3 text-ink-900 rounded-lg focus:outline-none"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+          <form onSubmit={handleSearch} className="mt-8 w-full max-w-2xl flex rounded-full bg-white shadow-xl p-2">
+            <input 
+              type="text" 
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar por profesión, ciudad o nombre..." 
+              className="flex-1 px-6 py-3 rounded-full border-none focus:ring-0 text-gray-900 placeholder-gray-400 outline-none" 
             />
-            <button className="bg-brand-600 text-white px-8 py-3 rounded-lg font-semibold hover:bg-brand-700 transition">
-              Buscar
-            </button>
-          </div>
+            <button type="submit" className="rounded-full bg-accent-500 px-8 py-3 font-bold text-brand-900 hover:bg-accent-400 transition">Buscar</button>
+          </form>
         </div>
       </section>
 
-      {/* Filters and Results */}
-      <main className="mx-auto max-w-6xl px-4 py-12">
-        
-        {/* Filters */}
-        <div className="flex flex-col md:flex-row gap-4 mb-8">
-          <select 
-            className="border border-gray-300 rounded-lg px-4 py-2 text-ink-700 focus:outline-none focus:border-brand-500 bg-white"
-            value={selectedProfession}
-            onChange={(e) => setSelectedProfession(e.target.value)}
-          >
-            <option value="">Todas las profesiones</option>
-            {Object.entries(PROFESSIONS).map(([id, name]) => (
-              <option key={id} value={id}>{name}</option>
-            ))}
-          </select>
-
-          <select 
-            className="border border-gray-300 rounded-lg px-4 py-2 text-ink-700 focus:outline-none focus:border-brand-500 bg-white"
-            value={selectedCity}
-            onChange={(e) => setSelectedCity(e.target.value)}
-          >
-            <option value="">Todas las ciudades</option>
-            {availableCities.map(city => (
-              <option key={city} value={city}>{city}</option>
-            ))}
-          </select>
-
-          <div className="flex items-center text-sm text-ink-500 ml-auto">
-            {filteredProfiles.length} profesionales encontrados
-          </div>
+      {/* Categories */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8 relative z-10">
+        <div className="bg-white rounded-2xl shadow-lg p-4 flex gap-4 overflow-x-auto hide-scrollbar">
+          {Object.entries(PROFESSIONS_DATA).slice(0, 6).map(([key, data]) => (
+            <Link key={key} href={`/profesionales?cat=${key}`} className="flex flex-col items-center justify-center min-w-[100px] p-3 rounded-xl hover:bg-gray-50 transition border border-transparent hover:border-gray-200">
+              <div className="text-3xl mb-2">{data.icon}</div>
+              <span className="text-xs font-semibold text-gray-700">{data.name}</span>
+            </Link>
+          ))}
+          <Link href="/categorias" className="flex flex-col items-center justify-center min-w-[100px] p-3 rounded-xl hover:bg-gray-50 transition text-gray-500">
+             <div className="text-3xl mb-2">•••</div>
+             <span className="text-xs font-semibold">Más</span>
+          </Link>
         </div>
+      </section>
 
-        {/* Results Grid */}
-        {loading ? (
-          <div className="text-center py-20 text-ink-500">Cargando profesionales...</div>
-        ) : filteredProfiles.length === 0 ? (
-          <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-gray-300">
-            <h3 className="text-lg font-medium text-ink-900 mb-2">No se encontraron resultados</h3>
-            <p className="text-ink-500">Intenta ajustar tu búsqueda o filtros.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredProfiles.map((profile) => (
-              <Link 
-                href={`/p/${profile.username}`} 
-                key={profile.uid}
-                className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition group"
-              >
-                <div className="h-24 bg-gradient-to-r from-brand-500 to-brand-700"></div>
-                <div className="px-6 pb-6 relative">
-                  <div className="-mt-10 mb-4">
-                    <div className="h-20 w-20 rounded-full bg-white p-1 shadow-sm">
-                      <div className="h-full w-full rounded-full bg-gray-200 flex items-center justify-center text-2xl font-bold text-gray-400 group-hover:bg-brand-50 group-hover:text-brand-600 transition">
-                        {profile.displayName?.charAt(0).toUpperCase()}
-                      </div>
-                    </div>
-                  </div>
-                  <h3 className="text-xl font-bold text-ink-900">{profile.displayName}</h3>
-                  <p className="text-sm font-medium text-brand-600 mt-1">
-                    {PROFESSIONS[profile.professionId] || "Profesional"}
-                  </p>
-                  <p className="text-sm text-ink-500 mt-2 flex items-center gap-1">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-                    {profile.city || "Ubicación no especificada"}
-                  </p>
-                  <p className="text-sm text-ink-500 mt-3 line-clamp-2">
-                    {profile.bio || "Sin descripción."}
-                  </p>
+      {/* Featured Professionals */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <div className="flex justify-between items-end mb-8">
+          <h2 className="text-2xl font-bold text-gray-900">Profesionales destacados</h2>
+          <Link href="/profesionales" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Ver todos →</Link>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {featuredPros.map((pro) => {
+            const profData = PROFESSIONS_DATA[pro.professionId] || PROFESSIONS_DATA.otro;
+            return (
+              <div key={pro.id} className="bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 hover:shadow-xl transition-shadow duration-300 group">
+                <div className="relative h-48 overflow-hidden bg-gray-100">
+                  <Image src={profData.image} alt={pro.displayName} fill className="object-cover group-hover:scale-105 transition-transform duration-500" />
                 </div>
+                <div className="p-5">
+                  <h3 className="text-lg font-bold text-gray-900">{pro.displayName || "Profesional"}</h3>
+                  <p className="text-sm text-brand-600 font-medium mt-1">{profData.name}</p>
+                  <div className="flex items-center gap-2 mt-3 text-sm text-gray-600">
+                    <span>📍 {pro.city || "España"}</span>
+                  </div>
+                  <div className="flex items-center gap-1 mt-2 text-sm">
+                    <span className="text-yellow-400">⭐</span>
+                    <span className="font-bold text-gray-900">5.0</span>
+                    <span className="text-gray-500">(Nuevo)</span>
+                  </div>
+                  <Link href={`/p/${pro.username || pro.id}`} className="mt-5 block w-full text-center rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100 transition">
+                    Ver perfil →
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* ✅ Promo Banner - يظهر فقط إذا لم يكن المستخدم Pro */}
+      {membershipStatus !== "professional" && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+          <div className="bg-brand-900 rounded-3xl p-8 md:p-12 flex flex-col md:flex-row items-center justify-between overflow-hidden relative">
+            <div className="relative z-10 md:w-2/3">
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4 flex items-center gap-3">
+                <span className="text-4xl">👑</span> Consigue tu perfil profesional
+              </h2>
+              <p className="text-gray-300 text-lg mb-6 max-w-lg">
+                Obtén un enlace único, un código QR y una tarjeta profesional por solo {PROFESSIONAL_PRICE_EUR}€ al año.
+              </p>
+              <Link href="/register" className="inline-block bg-accent-500 text-brand-900 font-bold px-8 py-3 rounded-full hover:bg-accent-400 transition">
+                Destacar ahora
               </Link>
-            ))}
+            </div>
+            <div className="relative z-10 mt-8 md:mt-0 flex gap-4 items-center">
+               <div className="bg-white p-3 rounded-xl shadow-xl">
+                  <div className="w-24 h-24 bg-gray-200 rounded flex items-center justify-center text-4xl">📱</div>
+               </div>
+               <div className="bg-white p-4 rounded-xl shadow-xl transform rotate-6 hidden sm:block">
+                  <div className="w-32 h-20 bg-gray-200 rounded flex items-center justify-center text-2xl">💳</div>
+               </div>
+            </div>
           </div>
-        )}
-      </main>
+        </section>
+      )}
+      
+      {/* ✅ Footer Trust Badges - تفعيل الروابط */}
+      <footer className="bg-white border-t border-gray-200 py-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-8 text-center text-sm font-medium text-gray-500">
+           
+           <div className="flex flex-col items-center gap-2 cursor-help" title="Verificamos los perfiles para garantizar la mejor calidad.">
+             <span className="text-2xl">🛡️</span>
+             <span>Confianza y calidad<br/>en cada trabajo</span>
+           </div>
+
+           <Link href="/profesionales" className="flex flex-col items-center gap-2 hover:text-brand-600 transition">
+             <span className="text-2xl">👥</span>
+             <span>Comunidad profesional<br/>en toda España</span>
+           </Link>
+
+           <div className="flex flex-col items-center gap-2 cursor-help" title="Conecta con clientes locales en tu provincia.">
+             <span className="text-2xl">⚡</span>
+             <span>Conecta con clientes<br/>de tu zona</span>
+           </div>
+
+           <a href="mailto:ahmedbachare95@gmail.com" className="flex flex-col items-center gap-2 hover:text-brand-600 transition">
+             <span className="text-2xl">🎧</span>
+             <span>Soporte siempre<br/>a tu lado</span>
+           </a>
+
+        </div>
+      </footer>
     </div>
   );
 }

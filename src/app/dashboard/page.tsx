@@ -1,205 +1,225 @@
 "use client";
 import { useAuth } from "@/contexts/AuthContext";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { doc, getDoc, setDoc, collection, addDoc } from "firebase/firestore";
+import { useEffect, useState, Suspense } from "react";
+import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/client";
+import Link from "next/link";
+import Image from "next/image";
+import { useSearchParams } from "next/navigation";
 
-const PROFESSIONS = [
-  { id: "albanil", name: "Albañil" },
-  { id: "electricista", name: "Electricista" },
-  { id: "fontanero", name: "Fontanero" },
-  { id: "carpintero", name: "Carpintero" },
-  { id: "pintor", name: "Pintor" },
-  { id: "artesano", name: "Artesano" },
-  { id: "fotografo", name: "Fotógrafo" },
-  { id: "disenador", name: "Diseñador" },
-  { id: "otro", name: "Otro" },
-];
-
-export default function DashboardPage() {
-  const { user, loading, logout } = useAuth();
-  const router = useRouter();
+function DashboardContent() {
+  const { user, getIdToken } = useAuth();
+  const searchParams = useSearchParams();
   
-  const [profile, setProfile] = useState({ username: "", city: "", professionId: "", bio: "" });
-  const [isLoadingData, setIsLoadingData] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-  const [message, setMessage] = useState("");
-
-  const [newProject, setNewProject] = useState({ title: "", description: "" });
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [projectMessage, setProjectMessage] = useState("");
+  const [stats, setStats] = useState({ projects: 0, referrals: 0, points: 0 });
+  const [recentProjects, setRecentProjects] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [userName, setUserName] = useState("Profesional");
+  const [usernameProfile, setUsernameProfile] = useState(""); 
+  const [membershipStatus, setMembershipStatus] = useState<"free" | "professional">("free");
+  const [isUpgrading, setIsUpgrading] = useState(false);
+  const [showSuccess, setShowSuccess] = useState(false);
 
   useEffect(() => {
-    if (!loading && !user) router.push("/login");
-  }, [user, loading, router]);
+    if (searchParams.get("success") === "true") {
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 5000);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (user) {
-      const fetchProfile = async () => {
+      if (user.email) setUserName(user.email.split('@')[0]);
+
+      const fetchData = async () => {
         try {
-          const docRef = doc(db, "users", user.uid);
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            const data = docSnap.data();
-            setProfile({
-              username: data.username || "",
-              city: data.city || "",
-              professionId: data.professionId || "",
-              bio: data.bio || "",
-            });
+          const profileSnap = await getDoc(doc(db, "public_profiles", user.uid));
+          if (profileSnap.exists()) {
+            const profileData = profileSnap.data();
+            setMembershipStatus(profileData.membershipStatus || "free");
+            setUsernameProfile(profileData.username || ""); 
+            if (profileData.displayName) setUserName(profileData.displayName);
           }
-        } catch (error) { console.error(error); } finally { setIsLoadingData(false); }
+
+          const projSnap = await getDocs(query(collection(db, "projects"), where("ownerId", "==", user.uid)));
+          const refSnap = await getDocs(query(collection(db, "referrals"), where("referrerId", "==", user.uid)));
+          const ledgerSnap = await getDocs(query(collection(db, "reward_ledger"), where("userId", "==", user.uid)));
+          
+          let pts = 0;
+          ledgerSnap.forEach(d => { if (d.data().type === "earned") pts += d.data().points; });
+
+          setStats({ projects: projSnap.size, referrals: refSnap.size, points: pts });
+          setRecentProjects(projSnap.docs.slice(0, 3).map(d => ({id: d.id, ...d.data()})));
+        } catch (error) {
+          console.error("Error fetching dashboard stats:", error);
+        } finally {
+          setLoading(false);
+        }
       };
-      fetchProfile();
+      fetchData();
     }
   }, [user]);
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user) return;
-    setIsSaving(true);
-    setMessage("");
+  const handleUpgrade = async () => {
+    setIsUpgrading(true);
     try {
-      await setDoc(doc(db, "users", user.uid), { ...profile }, { merge: true });
-      await setDoc(doc(db, "public_profiles", user.uid), {
-        uid: user.uid,
-        username: profile.username,
-        displayName: user.email?.split('@')[0] || "Usuario", 
-        bio: profile.bio,
-        professionId: profile.professionId,
-        city: profile.city,
-        isDiscoverable: true,
-        membershipStatus: "free",
-      }, { merge: true });
-      setMessage("¡Perfil guardado con éxito! ✅");
-    } catch (error: any) { setMessage("Error: " + error.message); } finally { setIsSaving(false); }
-  };
+      const token = await getIdToken();
+      if (!token) return alert("Debes iniciar sesión primero.");
 
-  const handleAddProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user || !imageFile) return;
-    setIsUploading(true);
-    setProjectMessage("");
-
-    try {
-      const formData = new FormData();
-      formData.append("image", imageFile);
-      
-      const imgbbApiKey = process.env.NEXT_PUBLIC_IMGBB_API_KEY;
-      if (!imgbbApiKey) throw new Error("Falta la clave API de ImgBB en .env.local");
-
-      const response = await fetch(`https://api.imgbb.com/1/upload?key=${imgbbApiKey}`, {
+      const res = await fetch("/api/stripe/checkout", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       });
 
-      const result = await response.json();
-      if (!result.success) throw new Error("Error al subir la imagen a ImgBB");
-
-      const imageUrl = result.data.url;
-
-      await addDoc(collection(db, "projects"), {
-        ownerId: user.uid,
-        title: newProject.title,
-        description: newProject.description,
-        imageUrl: imageUrl,
-        professionId: profile.professionId,
-        status: "published",
-        createdAt: new Date(),
-      });
-
-      setProjectMessage("¡Proyecto añadido con éxito! 🎉");
-      setNewProject({ title: "", description: "" });
-      setImageFile(null);
-      const fileInput = document.getElementById('projectImage') as HTMLInputElement;
-      if (fileInput) fileInput.value = '';
-      
-    } catch (error: any) {
-      console.error(error);
-      setProjectMessage("Error al subir el proyecto: " + error.message);
+      const data = await res.json();
+      if (data.url) window.location.href = data.url;
+      else alert(data.error || "Error al iniciar el pago");
+    } catch (err) {
+      alert("Error de conexión");
     } finally {
-      setIsUploading(false);
+      setIsUpgrading(false);
     }
   };
 
-  if (loading || isLoadingData) return <div className="p-8 text-center">Cargando...</div>;
-  if (!user) return null;
+  const handleVipCode = async () => {
+    const code = prompt("Introduce tu código de invitación VIP:");
+    if (!code) return;
+
+    try {
+      const token = await getIdToken();
+      if (!token) return alert("Debes iniciar sesión primero.");
+
+      const res = await fetch("/api/promo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ code })
+      });
+
+      if (res.ok) {
+        alert("¡Felicidades! Tu cuenta ha sido actualizada a PRO.");
+        window.location.reload(); 
+      } else {
+        const data = await res.json();
+        alert(data.error || "Código incorrecto.");
+      }
+    } catch (err) {
+      alert("Error de conexión al validar el código.");
+    }
+  };
+
+  if (loading) return <div className="text-center py-20 text-gray-500 font-medium">Cargando panel...</div>;
 
   return (
-    <div className="min-h-screen bg-gray-50 p-8">
-      <div className="mx-auto max-w-4xl space-y-8">
-        
-        <div className="rounded-2xl bg-white p-8 shadow-sm">
-          <div className="flex items-center justify-between border-b pb-4 mb-6">
+    <div className="space-y-6">
+      {showSuccess && (
+        <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-xl flex items-center gap-3 shadow-sm">
+          <span className="text-2xl">🎉</span>
+          <div><p className="font-bold">¡Felicidades! Tu pago se ha procesado correctamente.</p></div>
+        </div>
+      )}
+
+      <div className="bg-brand-900 rounded-3xl p-8 text-white flex flex-col md:flex-row items-center justify-between relative overflow-hidden shadow-lg">
+        <div className="relative z-10">
+          <div className="flex items-center gap-3 mb-2">
+            <h2 className="text-3xl font-bold">¡Hola de nuevo, {userName}! 👋</h2>
+            {membershipStatus === "professional" && (
+              <span className="bg-accent-500 text-brand-900 text-xs font-bold px-3 py-1 rounded-full shadow-sm">PRO 👑</span>
+            )}
+          </div>
+          <p className="text-gray-300 mb-6 max-w-md">Gestiona tu perfil, sube tus trabajos y haz crecer tu red de contactos.</p>
+          <div className="flex flex-wrap gap-3">
+            <Link href="/dashboard/projects" className="bg-accent-500 text-brand-900 px-6 py-3 rounded-xl font-bold hover:bg-accent-400 transition shadow-md">
+              Subir un trabajo +
+            </Link>
+            <Link 
+              href={`/p/${usernameProfile || user?.uid}`}
+              target="_blank"
+              className="bg-white/10 text-white border border-white/20 px-6 py-3 rounded-xl font-bold hover:bg-white/20 transition flex items-center gap-2"
+            >
+              Ver mi perfil público ↗
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {membershipStatus === "free" && (
+        <div className="bg-white rounded-2xl p-6 border-2 border-brand-100 shadow-sm flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="flex items-center gap-4">
+            <div className="bg-brand-50 p-4 rounded-full text-3xl">🚀</div>
             <div>
-              <h1 className="text-2xl font-bold text-ink-900">Mi Perfil</h1>
-              <p className="text-sm text-ink-500">Gestiona tu información pública</p>
-            </div>
-            <div className="flex gap-2">
-              {profile.username && (
-                <a href={`/p/${profile.username}`} target="_blank" className="rounded-md bg-green-50 px-4 py-2 text-sm font-medium text-green-700 hover:bg-green-100">
-                  Ver mi perfil
-                </a>
-              )}
-              <button onClick={async () => { await logout(); router.push("/"); }} className="rounded-md bg-red-50 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-100">Salir</button>
+              <h3 className="text-lg font-bold text-brand-900">Destaca con un perfil Profesional</h3>
+              <p className="text-sm text-gray-500 max-w-md">Obtén un enlace único, código QR y aparece en los resultados de búsqueda por solo 5€ al año.</p>
             </div>
           </div>
-
-          {message && <div className={`mb-4 rounded-md p-3 text-sm ${message.includes('Error') ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-700'}`}>{message}</div>}
-
-          <form onSubmit={handleSaveProfile} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-ink-700">Nombre de usuario</label>
-                <input type="text" required value={profile.username} onChange={(e) => setProfile({ ...profile, username: e.target.value.toLowerCase().replace(/\s+/g, '') })} className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" placeholder="ej. juanperez" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-ink-700">Ciudad</label>
-                <input type="text" required value={profile.city} onChange={(e) => setProfile({ ...profile, city: e.target.value })} className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" placeholder="Ej. Madrid" />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-ink-700">Profesión</label>
-              <select required value={profile.professionId} onChange={(e) => setProfile({ ...profile, professionId: e.target.value })} className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2">
-                <option value="">Selecciona tu oficio...</option>
-                {PROFESSIONS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-ink-700">Sobre ti (Bio)</label>
-              <textarea rows={3} value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" placeholder="Describe tu experiencia..." />
-            </div>
-            <button type="submit" disabled={isSaving} className="btn-primary w-full md:w-auto">{isSaving ? "Guardando..." : "Guardar Perfil"}</button>
-          </form>
-        </div>
-
-        <div className="rounded-2xl bg-white p-8 shadow-sm">
-          <h2 className="text-xl font-bold text-ink-900 mb-4">Añadir un nuevo trabajo</h2>
-          
-          {projectMessage && <div className={`mb-4 rounded-md p-3 text-sm ${projectMessage.includes('Error') ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-700'}`}>{projectMessage}</div>}
-
-          <form onSubmit={handleAddProject} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-ink-700">Título del trabajo</label>
-              <input type="text" required value={newProject.title} onChange={(e) => setNewProject({ ...newProject, title: e.target.value })} className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" placeholder="Ej. Armario de madera a medida" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-ink-700">Descripción</label>
-              <textarea required rows={2} value={newProject.description} onChange={(e) => setNewProject({ ...newProject, description: e.target.value })} className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" placeholder="Detalles del trabajo..." />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-ink-700">Foto del trabajo</label>
-              <input id="projectImage" type="file" accept="image/*" required onChange={(e) => setImageFile(e.target.files ? e.target.files[0] : null)} className="mt-1 block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100" />
-            </div>
-            <button type="submit" disabled={isUploading} className="btn-primary w-full md:w-auto bg-brand-700 hover:bg-brand-900">
-              {isUploading ? "Subiendo imagen..." : "Publicar Trabajo"}
+          <div className="flex flex-col items-center gap-3 w-full md:w-auto">
+            <button onClick={handleUpgrade} disabled={isUpgrading} className="w-full md:w-auto bg-brand-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-brand-700 transition shadow-md disabled:opacity-50">
+              {isUpgrading ? "Procesando..." : "Hacerme Pro (5€/año)"}
             </button>
-          </form>
+            <button 
+              onClick={handleVipCode} 
+              className="text-sm text-gray-500 hover:text-brand-600 underline font-medium"
+            >
+              ¿Tienes un código de invitación?
+            </button>
+          </div>
         </div>
+      )}
 
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Link href="/dashboard/projects" className="bg-white p-5 rounded-2xl border border-gray-100 text-center shadow-sm hover:shadow-md transition group">
+          <span className="text-2xl group-hover:scale-110 transition block">💼</span>
+          <p className="text-2xl font-black text-brand-900 mt-2">{stats.projects}</p>
+          <p className="text-xs text-gray-500 font-medium mt-1">Mis Trabajos</p>
+        </Link>
+        <Link href="/dashboard/referrals" className="bg-white p-5 rounded-2xl border border-gray-100 text-center shadow-sm hover:shadow-md transition group">
+          <span className="text-2xl group-hover:scale-110 transition block">👥</span>
+          <p className="text-2xl font-black text-brand-900 mt-2">{stats.referrals}</p>
+          <p className="text-xs text-gray-500 font-medium mt-1">Invitados</p>
+        </Link>
+        <Link href="/dashboard/referrals" className="bg-white p-5 rounded-2xl border border-gray-100 text-center shadow-sm hover:shadow-md transition group">
+          <span className="text-2xl group-hover:scale-110 transition block">⭐</span>
+          <p className="text-2xl font-black text-brand-900 mt-2">{stats.points}</p>
+          <p className="text-xs text-gray-500 font-medium mt-1">Puntos</p>
+        </Link>
+        <div className="bg-white p-5 rounded-2xl border border-gray-100 text-center shadow-sm">
+          <span className="text-2xl block">💶</span>
+          <p className="text-2xl font-black text-green-600 mt-2">{(stats.points * 0.05).toFixed(2)}€</p>
+          <p className="text-xs text-gray-500 font-medium mt-1">Valor Est.</p>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm">
+        <div className="flex justify-between items-center mb-5">
+          <h3 className="font-bold text-lg text-brand-900">Últimos trabajos subidos</h3>
+          <Link href="/dashboard/projects" className="text-sm text-brand-600 font-semibold hover:underline">Ver todos &rarr;</Link>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {recentProjects.length > 0 ? (
+            recentProjects.map(p => (
+              <div key={p.id} className="rounded-xl overflow-hidden border border-gray-100 group bg-white shadow-sm hover:shadow-md transition">
+                <div className="h-36 bg-gray-100 relative overflow-hidden">
+                  {p.imageUrl ? <Image src={p.imageUrl} alt={p.title || "Trabajo"} fill className="object-cover" /> : <div className="flex items-center justify-center h-full text-gray-400">Sin imagen</div>}
+                </div>
+                <div className="p-4 border-t border-gray-50">
+                  <p className="text-sm font-bold truncate text-gray-800">{p.title}</p>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="col-span-3 text-center py-10 bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
+              <p className="text-gray-500 mb-2">Aún no has subido ningún trabajo.</p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
+  );
+}
+
+export default function DashboardHome() {
+  return (
+    <Suspense fallback={<div className="text-center py-20">Cargando...</div>}>
+      <DashboardContent />
+    </Suspense>
   );
 }
