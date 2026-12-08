@@ -1,7 +1,7 @@
 ﻿"use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/client";
 import { PROFESSIONS_DATA } from "@/lib/professions";
 import Image from "next/image";
@@ -15,26 +15,32 @@ export default function PublicProfilePage() {
   const [profile, setProfile] = useState<any>(null);
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  
   const [activeTab, setActiveTab] = useState<'projects' | 'machines'>('projects');
 
   useEffect(() => {
     const fetchProfileAndProjects = async () => {
       if (!identifier) return;
       try {
-        let q = query(collection(db, "public_profiles"), where("username", "==", identifier));
-        let snap = await getDocs(q);
+        // البحث المباشر والسريع بالـ UID (Document ID)
+        let profileDoc = await getDoc(doc(db, "public_profiles", identifier));
+        let profileData = null;
 
-        if (snap.empty) {
-          q = query(collection(db, "public_profiles"), where("uid", "==", identifier));
-          snap = await getDocs(q);
+        if (profileDoc.exists()) {
+          profileData = { id: profileDoc.id, ...profileDoc.data() };
+        } else {
+          // إذا لم يجده بالـ UID، يبحث بالـ Username
+          const q = query(collection(db, "public_profiles"), where("username", "==", identifier));
+          const snap = await getDocs(q);
+          if (!snap.empty) {
+            profileData = { id: snap.docs[0].id, ...snap.docs[0].data() };
+          }
         }
 
-        if (!snap.empty) {
-          const profileData = { id: snap.docs[0].id, ...snap.docs[0].data() } as any;
+        if (profileData) {
           setProfile(profileData);
 
-          const projQuery = query(collection(db, "projects"), where("ownerId", "==", profileData.uid));
+          // ✅ تم إصلاح الخطأ هنا: استخدام profileData.id فقط
+          const projQuery = query(collection(db, "projects"), where("ownerId", "==", profileData.id));
           const projSnap = await getDocs(projQuery);
           const sortedProjects = projSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
             .sort((a: any, b: any) => b.createdAt?.toMillis() - a.createdAt?.toMillis());
@@ -108,7 +114,6 @@ export default function PublicProfilePage() {
           </div>
         </div>
 
-        {/* التبويبات */}
         <div className="mt-12">
           <div className="flex border-b border-gray-200 mb-6 space-x-8">
             <button 
@@ -125,7 +130,6 @@ export default function PublicProfilePage() {
             </button>
           </div>
 
-          {/* محتوى الأعمال */}
           {activeTab === 'projects' && (
             <div>
               {projects.length > 0 ? (
@@ -155,7 +159,6 @@ export default function PublicProfilePage() {
             </div>
           )}
 
-          {/* محتوى الماكينات (مع إضافة النجوم) */}
           {activeTab === 'machines' && (
             <div>
               {machines.length > 0 ? (
@@ -167,7 +170,6 @@ export default function PublicProfilePage() {
                       </div>
                       <div className="p-4 text-center">
                         <h3 className="font-bold text-gray-800 truncate">{machine.name}</h3>
-                        {/* ✅ عرض النجوم هنا */}
                         <div className="flex justify-center text-yellow-400 text-lg mt-1 tracking-widest">
                           {[1, 2, 3, 4].map((star) => (
                             <span key={star} className={(machine.rating || 1) >= star ? 'opacity-100' : 'opacity-20'}>

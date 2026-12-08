@@ -8,22 +8,15 @@ import { APP_NAME, PROFESSIONAL_PRICE_EUR } from "@/lib/constants";
 import PublicNavbar from "@/components/PublicNavbar";
 import { collection, query, where, getDocs, limit, doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/client";
-import { useAuth } from "@/contexts/AuthContext"; // ✅ استيراد حالة المستخدم
+import { useAuth } from "@/contexts/AuthContext";
 
 export default function Home() {
   const router = useRouter();
-  const { user } = useAuth(); // ✅ جلب المستخدم الحالي
+  const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [featuredPros, setFeaturedPros] = useState<any[]>([]);
-  const [membershipStatus, setMembershipStatus] = useState<"free" | "professional">("free"); // ✅ حالة العضوية
-
-  // كروت احتياطية
-  const fallbackPros = [
-    { id: "1", displayName: "José García", professionId: "carpintero", city: "Lleida", username: "jose-garcia" },
-    { id: "2", displayName: "María López", professionId: "pintor", city: "Barcelona", username: "maria-lopez" },
-    { id: "3", displayName: "David Martínez", professionId: "electricista", city: "Tarragona", username: "david-martinez" },
-    { id: "4", displayName: "Carlos Pérez", professionId: "barbero", city: "Madrid", username: "carlos-perez" },
-  ];
+  const [membershipStatus, setMembershipStatus] = useState<"free" | "professional">("free");
+  const [loadingPros, setLoadingPros] = useState(true);
 
   useEffect(() => {
     const fetchPros = async () => {
@@ -35,20 +28,17 @@ export default function Home() {
           limit(4)
         );
         const snap = await getDocs(q);
-        if (!snap.empty) {
-          setFeaturedPros(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-        } else {
-          setFeaturedPros(fallbackPros);
-        }
+        // إزالة البيانات الوهمية، نضع فقط ما يأتي من قاعدة البيانات
+        setFeaturedPros(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
       } catch (error) {
         console.error("Error fetching featured pros:", error);
-        setFeaturedPros(fallbackPros);
+      } finally {
+        setLoadingPros(false);
       }
     };
     fetchPros();
   }, []);
 
-  // ✅ جلب حالة المستخدم لإخفاء بانر الترقية
   useEffect(() => {
     const checkUserStatus = async () => {
       if (user) {
@@ -76,7 +66,6 @@ export default function Home() {
     <div className="min-h-screen bg-gray-50 font-sans">
       <PublicNavbar />
 
-      {/* Hero Section */}
       <section className="relative bg-brand-900 overflow-hidden">
         <div className="absolute inset-0">
            <Image src={PROFESSIONS_DATA.carpintero.image} alt="Hero" fill className="object-cover opacity-20" priority />
@@ -104,7 +93,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Categories */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8 relative z-10">
         <div className="bg-white rounded-2xl shadow-lg p-4 flex gap-4 overflow-x-auto hide-scrollbar">
           {Object.entries(PROFESSIONS_DATA).slice(0, 6).map(([key, data]) => (
@@ -120,42 +108,52 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Featured Professionals */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="flex justify-between items-end mb-8">
           <h2 className="text-2xl font-bold text-gray-900">Profesionales destacados</h2>
           <Link href="/profesionales" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Ver todos →</Link>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {featuredPros.map((pro) => {
-            const profData = PROFESSIONS_DATA[pro.professionId] || PROFESSIONS_DATA.otro;
-            return (
-              <div key={pro.id} className="bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 hover:shadow-xl transition-shadow duration-300 group">
-                <div className="relative h-48 overflow-hidden bg-gray-100">
-                  <Image src={profData.image} alt={pro.displayName} fill className="object-cover group-hover:scale-105 transition-transform duration-500" />
-                </div>
-                <div className="p-5">
-                  <h3 className="text-lg font-bold text-gray-900">{pro.displayName || "Profesional"}</h3>
-                  <p className="text-sm text-brand-600 font-medium mt-1">{profData.name}</p>
-                  <div className="flex items-center gap-2 mt-3 text-sm text-gray-600">
-                    <span>📍 {pro.city || "España"}</span>
+        
+        {loadingPros ? (
+          <div className="text-center py-10 text-gray-500">Cargando profesionales...</div>
+        ) : featuredPros.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {featuredPros.map((pro) => {
+              const profData = PROFESSIONS_DATA[pro.professionId] || PROFESSIONS_DATA.otro;
+              return (
+                <div key={pro.id} className="bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 hover:shadow-xl transition-shadow duration-300 group">
+                  <div className="relative h-48 overflow-hidden bg-gray-100">
+                    <Image src={profData.image} alt={pro.displayName} fill className="object-cover group-hover:scale-105 transition-transform duration-500" />
                   </div>
-                  <div className="flex items-center gap-1 mt-2 text-sm">
-                    <span className="text-yellow-400">⭐</span>
-                    <span className="font-bold text-gray-900">5.0</span>
-                    <span className="text-gray-500">(Nuevo)</span>
+                  <div className="p-5">
+                    <h3 className="text-lg font-bold text-gray-900">{pro.displayName || "Profesional"}</h3>
+                    <p className="text-sm text-brand-600 font-medium mt-1">{profData.name}</p>
+                    <div className="flex items-center gap-2 mt-3 text-sm text-gray-600">
+                      <span>📍 {pro.city || "España"}</span>
+                    </div>
+                    <div className="flex items-center gap-1 mt-2 text-sm">
+                      <span className="text-yellow-400">⭐</span>
+                      <span className="font-bold text-gray-900">5.0</span>
+                      <span className="text-gray-500">(Nuevo)</span>
+                    </div>
+                    <Link href={`/p/${pro.username || pro.id}`} className="mt-5 block w-full text-center rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100 transition">
+                      Ver perfil →
+                    </Link>
                   </div>
-                  <Link href={`/p/${pro.username || pro.id}`} className="mt-5 block w-full text-center rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100 transition">
-                    Ver perfil →
-                  </Link>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl border-2 border-dashed border-gray-200 p-12 text-center">
+            <div className="text-5xl mb-3">👷‍♂️</div>
+            <h3 className="text-lg font-bold text-gray-800">Aún no hay profesionales destacados</h3>
+            <p className="text-gray-500 mt-1">¡Sé el primero en crear tu perfil y aparecer aquí!</p>
+          </div>
+        )}
       </section>
 
-      {/* ✅ Promo Banner - يظهر فقط إذا لم يكن المستخدم Pro */}
+      {/* إعلان الترقية: يختفي إذا كان المستخدم Pro */}
       {membershipStatus !== "professional" && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
           <div className="bg-brand-900 rounded-3xl p-8 md:p-12 flex flex-col md:flex-row items-center justify-between overflow-hidden relative">
@@ -170,42 +168,28 @@ export default function Home() {
                 Destacar ahora
               </Link>
             </div>
-            <div className="relative z-10 mt-8 md:mt-0 flex gap-4 items-center">
-               <div className="bg-white p-3 rounded-xl shadow-xl">
-                  <div className="w-24 h-24 bg-gray-200 rounded flex items-center justify-center text-4xl">📱</div>
-               </div>
-               <div className="bg-white p-4 rounded-xl shadow-xl transform rotate-6 hidden sm:block">
-                  <div className="w-32 h-20 bg-gray-200 rounded flex items-center justify-center text-2xl">💳</div>
-               </div>
-            </div>
           </div>
         </section>
       )}
       
-      {/* ✅ Footer Trust Badges - تفعيل الروابط */}
       <footer className="bg-white border-t border-gray-200 py-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-8 text-center text-sm font-medium text-gray-500">
-           
            <div className="flex flex-col items-center gap-2 cursor-help" title="Verificamos los perfiles para garantizar la mejor calidad.">
              <span className="text-2xl">🛡️</span>
              <span>Confianza y calidad<br/>en cada trabajo</span>
            </div>
-
            <Link href="/profesionales" className="flex flex-col items-center gap-2 hover:text-brand-600 transition">
              <span className="text-2xl">👥</span>
              <span>Comunidad profesional<br/>en toda España</span>
            </Link>
-
            <div className="flex flex-col items-center gap-2 cursor-help" title="Conecta con clientes locales en tu provincia.">
              <span className="text-2xl">⚡</span>
              <span>Conecta con clientes<br/>de tu zona</span>
            </div>
-
            <a href="mailto:ahmedbachare95@gmail.com" className="flex flex-col items-center gap-2 hover:text-brand-600 transition">
              <span className="text-2xl">🎧</span>
              <span>Soporte siempre<br/>a tu lado</span>
            </a>
-
         </div>
       </footer>
     </div>
